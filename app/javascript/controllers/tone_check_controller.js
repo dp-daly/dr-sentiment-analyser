@@ -2,7 +2,6 @@ import { Controller } from "@hotwired/stimulus"
 import { env } from "@xenova/transformers"
 env.backends = { wasm: true, webgpu: false }
 import { pipeline } from "@xenova/transformers"
-
 export default class extends Controller {
   static targets = ["input", "status", "result"]
 
@@ -14,8 +13,9 @@ export default class extends Controller {
     try {
       this.classifier = await pipeline(
         "text-classification",
-        "Xenova/distilbert-base-uncased-finetuned-sst-2-english"
+        "Xenova/toxic-bert"
       )
+
       this.setStatus("Model loaded. Enter text to analyze.")
     } catch (error) {
       console.error(error)
@@ -44,22 +44,28 @@ export default class extends Controller {
     if (!this.classifier) return
     this.setStatus("Analyzing...")
 
-    const [result] = await this.classifier(text)
-    this.renderSentiment(result)
+    const results = await this.classifier(text, { top_k: null })
+    this.render(results)
 
     this.setStatus("")
   }
 
-  renderSentiment({ label, score }) {
-    const isPositive = label === "POSITIVE"
-    const tone = isPositive ? "Positive" : "Negative"
-    const pct = Math.round(score * 100)
-    const colors = isPositive
-      ? "bg-green-100 text-green-800 border-green-300"
-      : "bg-red-100 text-red-800 border-red-300"
+  render(results) {
+    const flagged = results
+      .filter(r => r.score >= 0.01)
+      .sort((a, b) => b.score - a.score)
 
-    this.resultTarget.className = `mt-3 px-4 py-2 rounded border font-medium ${colors}`
-    this.resultTarget.textContent = `${tone} — ${pct}% confident`
+    if (flagged.length === 0) {
+      this.resultTarget.className = "mt-3 px-4 py-2 rounded border font-medium bg-slate-100 text-slate-800 border-slate-300"
+      this.resultTarget.textContent = "Clean — no toxicity detected"
+      return
+    }
+
+    const summary = flagged
+      .map(r => `${r.label.replace(/_/g, " ")} (${Math.round(r.score * 100)})`)
+      .join(", ")
+    this.resultTarget.className = "mt-3 px-4 py-2 rounded border font-medium bg-slate-100 text-slate-800 border-slate-300"
+    this.resultTarget.textContent = `Flagged: ${summary}`
   }
 
   setStatus(message) {
